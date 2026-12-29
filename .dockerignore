@@ -1,0 +1,12 @@
+.git
+.idea
+.gradle
+.kotlin
+build
+out
+.env
+.env.*
+!.env.example
+**/.npmrc
+docs
+scripts

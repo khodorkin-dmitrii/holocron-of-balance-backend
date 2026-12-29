@@ -1,10 +1,14 @@
 # Backend roadmap
 
-All milestones below are plans. The current repository contains preparation documentation only; no runtime milestone has been verified. The [architecture](architecture.md) defines MVP boundaries and the choices still needed for implementation.
+Milestone 1 is implemented but runtime acceptance is incomplete. Kotlin compilation, six configuration/HTTP tests and application distribution creation passed. Docker CLI/runtime is absent in the implementation environment: full `build` fails at Testcontainers Docker discovery, while image/Compose startup, real PostgreSQL migrations, volume restart and host/LAN HTTP remain unverified. Milestones 2–4 remain plans. The [architecture](architecture.md) defines boundaries and deferred choices.
 
 ## 1. Standalone Windows and LAN MVP
 
 Implement and verify the server independently of the KMP client:
+
+Implementation delivered: pinned Kotlin/JVM/Gradle/Ktor project; JDBC/HikariCP/Flyway persistence; stable UUID demo seed; BIGINT and composite unique/FK/check constraints; validated Film/Person HTTP API; loopback-default Compose publication, private PostgreSQL and named volume; HTTP/config tests; Docker-required PostgreSQL integration test; isolated PowerShell restart/outage smoke. README contains run commands and exact verification limits. No client, cloud, dashboard, registration or CI changes were made.
+
+Acceptance still pending: run `./gradlew.bat build` with Docker Desktop, validate/build/start Compose, run `./scripts/smoke.ps1` to prove volume persistence of `film/999`, then verify `/health` and GET favorites from a separate LAN device. No persistent database was started here, so no data-survived-restart result is claimed. No firewall rule was added. See README for phone URLs and the optional scoped firewall rule.
 
 - Create a Kotlin/JVM Ktor application with a Gradle Wrapper and compatible, pinned dependencies.
 - Provide a reproducible Docker Compose local stack for the application and PostgreSQL, versioned migrations, and persistent database storage.
