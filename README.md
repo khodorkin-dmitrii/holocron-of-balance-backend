@@ -6,7 +6,7 @@ Standalone favorites API for [Holocron of Balance](https://github.com/khodorkin-
 
 Implemented: Ktor routes, validation, PostgreSQL schema, non-destructive Flyway startup migrations, JDBC persistence, Dockerfile/Compose, HTTP tests, real PostgreSQL integration coverage and an isolated restart smoke script. Client integration, dashboard, Cloud Run, registration and CI are deferred.
 
-Verified in the implementation environment: JDK 21, Kotlin compilation, six passing tests, application distribution creation. Full `build` reaches the PostgreSQL integration test and fails with `Could not find a valid Docker environment`. Docker CLI/Desktop is absent here; image build, Compose startup, migrations against a live database, volume persistence and host/LAN HTTP requests are **not verified**. No second-device LAN request was performed. The commands below are the reproducible runbook; Docker-dependent commands have not succeeded in this environment.
+Verified on Windows on 2026-12-30: full Gradle build with seven passing tests (including real PostgreSQL integration), Docker image build, Compose startup, Windows HTTP requests to the configured LAN IPv4, and the isolated volume-recreation/outage smoke. `film/999` survived container recreation with the same named volume. The primary stack remains running with PostgreSQL private to Compose. The user also confirmed that both endpoints opened in a phone browser on the same home LAN; this is recorded separately from Windows requests to its own LAN IP.
 
 ## Stack
 
@@ -16,10 +16,10 @@ Compatibility references: [Kotlin/Gradle](https://kotlinlang.org/docs/gradle-con
 
 ## Windows startup
 
-Prerequisite: Docker Desktop running **Linux containers** with Docker Compose v2. A host JDK is needed only for Gradle development/tests. From this repository in PowerShell:
+Prerequisite: Docker Desktop running **Linux containers** with Docker Compose v2 or later. A host JDK is needed only for Gradle development/tests. From this repository in PowerShell:
 
 ```powershell
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 # Edit .env: replace the example DB_PASSWORD before first startup.
 docker compose config --quiet
 docker compose up --build --detach
@@ -61,7 +61,7 @@ Only lowercase `film` and `person` are supported. IDs contain decimal digits and
 
 Invalid types/IDs return `400 {"error":"Type must be film or person (lowercase)."}` or `400 {"error":"ID must be a positive signed 64-bit integer."}`. Missing path segments are unmatched routes (`404`). Database errors return `503 {"error":"Database is temporarily unavailable."}`; unexpected errors return a generic `500`. Responses contain no connection parameters or raw exception messages.
 
-PowerShell commands for a running stack (not yet verified over host HTTP here):
+PowerShell commands for a running stack. This mutation/restart sequence is verified by the isolated smoke below; use it to preserve an existing demo list. The base URL here assumes the default loopback publication:
 
 ```powershell
 $baseUrl = 'http://127.0.0.1:8080'
@@ -119,6 +119,8 @@ New-NetFirewallRule -DisplayName 'Holocron demo API 8080' -Direction Inbound -Ac
 
 See [Microsoft's firewall command reference](https://learn.microsoft.com/en-us/powershell/module/netsecurity/new-netfirewallrule?view=windowsserver2025-ps). No firewall settings were changed here.
 
+Check the active profile with `Get-NetConnectionProfile`. A rule scoped to Private will not apply while that interface is Public. Only classify a network as Private if it is a trusted home network; the verification task did not change the network category or add firewall rules.
+
 ## Development checks
 
 With `JAVA_HOME` pointing to a working JDK 21:
@@ -133,7 +135,16 @@ With `JAVA_HOME` pointing to a working JDK 21:
 
 `test` runs six configuration/HTTP tests without Docker. `build` includes `integrationTest` via `check`; missing Docker fails rather than silently skipping database coverage. The integration test checks real migrations, stable seed, FK/check/unique constraints, both types, Long.MAX_VALUE, concurrent PUT, deterministic reads, pool/application recreation, repeat migrations, repeated DELETE and DB outage. The separate smoke script checks actual TCP HTTP and Compose volume persistence across container recreation.
 
-Actual verification: `compileKotlin` and `test installDist` passed; `build` failed only at Docker discovery in `integrationTest`. The packaged Windows launcher was also run against a deliberately unavailable loopback database: it returned exit code 1 with only the generic startup diagnostic. Wrapper generation, PowerShell smoke syntax, local Markdown links and Git whitespace checks passed. `docker compose config --quiet`, `docker build --tag holocron-backend:local .`, `docker compose up --build --detach` and `./scripts/smoke.ps1` were attempted but could not run because `docker` is not installed/available. No host or LAN HTTP URL was verified and no persisted-data restart result is claimed. See [roadmap](docs/roadmap.md) for remaining acceptance checks.
+Actual runtime verification on 2026-12-30:
+
+- Environment: WSL 3.0.5.0 with WSL2 selected, Docker Desktop 4.103.0, Linux Engine 29.10.2 and Compose 5.8.1. Docker Desktop was downloaded from the official Docker source and its Docker Inc Authenticode signature verified. The host component-store repair and enabling VirtualMachinePlatform required administrator action and a reboot before this verification.
+- `./gradlew.bat build --rerun-tasks --console=plain`: passed, all nine actionable tasks executed. JUnit XML confirms 2 configuration tests, 4 HTTP tests and 1 real PostgreSQL integration test; 0 failures, 0 skipped. Testcontainers actually started PostgreSQL and exercised the migration/constraint/persistence/outage checks.
+- `docker compose config --quiet` and `docker compose up --build --detach`: passed, including multi-stage image build. `docker compose ps` shows the API running on its configured LAN IPv4/8080 and PostgreSQL healthy with no host port.
+- Windows `curl.exe --noproxy '*' --fail-with-body` requests to `http://<Windows-IPv4>:8080/health` and `/v1/me/favorites`: HTTP 200 with `{"status":"ready"}` and `[]`. The actual LAN address is kept only in ignored `.env`, not committed here.
+- `./scripts/smoke.ps1`: passed over `http://127.0.0.1:18080`, including duplicate PUT, one `film/999`, container recreation against the same named volume, persisted key, duplicate DELETE, empty list, DB outage HTTP 503 and recovery. The isolated test stack was stopped and its named volume retained; the primary stack/data were preserved.
+- The user confirmed that both `/health` and `/v1/me/favorites` opened in a phone browser on the same home LAN over HTTP. This is a manual user-confirmed second-device result, separate from the automated Windows requests; the phone model/OS was not recorded. No firewall/network-profile change was needed or made.
+
+Earlier compilation/distribution checks and the packaged launcher's generic exit-1 behavior against an unavailable database also passed. See [roadmap](docs/roadmap.md) for remaining acceptance checks.
 
 ## Documentation
 

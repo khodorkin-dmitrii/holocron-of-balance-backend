@@ -1,6 +1,6 @@
 # MVP architecture
 
-The repository now contains the first favorites API implementation. Compilation, six configuration/HTTP tests and distribution packaging have passed. Real PostgreSQL, Docker startup, volume restart and host/LAN HTTP checks remain blocked by the missing Docker runtime; implementation is not evidence that those checks passed. Delivery criteria are in the [roadmap](roadmap.md).
+The repository contains the first favorites API implementation. On 2026-12-30 the full Windows build passed with six configuration/HTTP tests and one real PostgreSQL integration test, with no failures or skips. Docker image/Compose startup, volume persistence through container recreation, DB outage/recovery and Windows HTTP to the configured LAN IPv4 also passed. The user separately confirmed both endpoints from a phone browser on the same home LAN over HTTP. Delivery criteria are in the [roadmap](roadmap.md).
 
 ## Runtime and ownership
 
@@ -23,7 +23,7 @@ One persistent demo profile is shared by Android and Desktop. For every `/v1/me/
 
 The favorite identity is `(profile_id, entity_type, entity_id)`. Migration `V1__demo_profile_and_favorites.sql` creates `profiles(id UUID PRIMARY KEY)` and `favorites` with that composite primary key, a profile FK, a type check allowing only `film`/`person`, and `entity_id BIGINT CHECK (entity_id > 0)`. Both supported strings match the explicit client encoding; the other four types are deferred. Presence means favorite, absence means not favorite.
 
-The migration inserts the fixed public demo UUID `00000000-0000-0000-0000-000000000001` with `ON CONFLICT DO NOTHING`. Flyway's version history prevents rerunning the applied migration; startup calls `migrate()` without cleaning or resetting data. HTTP opens only after migrations succeed. Reopening a pool or recreating containers against the same volume must preserve this profile and its favorites; the real-DB test and Compose smoke are provided but could not execute here.
+The migration inserts the fixed public demo UUID `00000000-0000-0000-0000-000000000001` with `ON CONFLICT DO NOTHING`. Flyway's version history prevents rerunning the applied migration; startup calls `migrate()` without cleaning or resetting data. HTTP opens only after migrations succeed. The passing real-DB test checks stable seed and favorites through repeated migrations and pool/application recreation. The passing Compose smoke confirms `film/999` survives full container recreation with the same named volume.
 
 `JdbcFavoritesStore` uses prepared statements and `Dispatchers.IO` (injectable for tests), five pooled connections and bounded acquisition/connect/socket/statement/lock waits. PUT uses `INSERT ... ON CONFLICT DO NOTHING`, so duplicate concurrent additions rely on the database's atomic unique constraint. DELETE succeeds regardless of row count. List reads use C-collation type ordering and numeric BIGINT ordering. Database resources use scoped `use` blocks; the application owns pool lifetime. No global coroutine scope or DI framework is needed for this object graph.
 
@@ -66,7 +66,7 @@ The current GET returns the full small demo set without pagination. Individual s
 
 Any client that can reach the unauthenticated demo API on the home LAN can modify the shared favorites set. The demo profile is not an access-control boundary. Authentication and profile ownership are required before public deployment; no login scheme is selected in this step.
 
-The API listens on `0.0.0.0` with environment `PORT` (default 8080). Compose publishes `${API_BIND_ADDRESS:-127.0.0.1}:${API_PUBLISHED_PORT:-8080}` to the API port. For trusted LAN use, set the publication address to the active Windows adapter's IPv4 in ignored `.env`. PostgreSQL has no published port; it uses a project-scoped named volume. Compose waits for its health check; Flyway then runs within the API before the listener starts. Bind/credentials remain runtime settings with safe examples. Plain HTTP is limited to the trusted LAN demo. Exact commands, optional Private/LocalSubnet TCP 8080 firewall rule, and phone URLs are in README; firewall was not modified and LAN access was not verified. A device's `localhost` is not the server machine.
+The API listens on `0.0.0.0` with environment `PORT` (default 8080). Compose publishes `${API_BIND_ADDRESS:-127.0.0.1}:${API_PUBLISHED_PORT:-8080}` to the API port. For trusted LAN use, set the publication address to the active Windows adapter's IPv4 in ignored `.env`. PostgreSQL has no published port; it uses a project-scoped named volume. Compose waits for its health check; Flyway then runs within the API before the listener starts. Bind/credentials remain runtime settings with safe examples. Plain HTTP is limited to the trusted LAN demo. Exact commands, optional Private/LocalSubnet TCP 8080 firewall rule, and phone URLs are in README. Windows HTTP to its LAN IP passed, and the user separately confirmed both endpoints from a phone on the home LAN. Firewall and network profile were not modified. A device's `localhost` is not the server machine.
 
 ## Planned client integration
 
@@ -79,7 +79,7 @@ Define refresh triggers, successful write acknowledgement, uncertain outcomes af
 - `test` runs configuration/HTTP checks using the Ktor test host; it does not prove a host TCP connection or PostgreSQL semantics.
 - `integrationTest` runs real PostgreSQL in an isolated Testcontainers container. It checks repeat migration, seed, constraints, concurrent duplicate PUT, Long range, both types, reopening the application/pool and controlled DB outage. It fails when Docker is missing, and is part of `check`/`build`.
 - `scripts/smoke.ps1` uses a unique Compose project/volume and loopback port 18080, tests actual HTTP, recreates the stack without deleting the volume, verifies `film/999` survived, removes it idempotently, then checks DB outage/recovery. It stops its own stack and retains the named test volume; it does not touch the main demo list.
-- Real PostgreSQL, Docker image/Compose runtime, volume persistence and host/second-device LAN checks remain unverified until Docker is available. Tests do not represent an upgrade from a previous schema: this is the first migration.
+- Real PostgreSQL, Docker image/Compose runtime, volume persistence and host HTTP checks passed on Windows. The user separately confirmed both endpoints from a phone browser on the home LAN. Tests do not represent an upgrade from a previous schema: this is the first migration.
 - Guarding published catalog key semantics across client releases remains open.
 - Client refresh/reconciliation and Android debug transport; future public authentication and Cloud Run deployment architecture.
 

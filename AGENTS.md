@@ -2,7 +2,7 @@
 
 ## Purpose and scope
 
-This is the independent Kotlin/JVM backend repository for Holocron of Balance, an unofficial, non-commercial portfolio project. It contains a Ktor favorites API, PostgreSQL migrations, tests and a Docker Compose stack. Read the [architecture](docs/architecture.md) and [roadmap](docs/roadmap.md) before implementation; distinguish implemented code from runtime checks still blocked by the environment.
+This is the independent Kotlin/JVM backend repository for Holocron of Balance, an unofficial, non-commercial portfolio project. It contains a Ktor favorites API, PostgreSQL migrations, tests and a Docker Compose stack. Read the [architecture](docs/architecture.md) and [roadmap](docs/roadmap.md) before implementation; distinguish automated runtime checks from the manually user-confirmed second-device LAN result.
 
 The first planned feature is persistent favorites for one server-selected demo profile, shared by Android and Desktop. The [KMP client](https://github.com/khodorkin-dmitrii/holocron-of-balance) is a separate repository and the reference for entity identity. Do not change client files as a side effect of backend work. Catalogs, dossiers, relationships, and artwork remain outside this server's ownership.
 
@@ -25,7 +25,7 @@ Do not commit local databases, dumps, volume contents, generated build/IDE outpu
 
 ## Verification
 
-With JDK 21 on Windows, `./gradlew.bat compileKotlin` and `./gradlew.bat test installDist` have passed. `./gradlew.bat build` also runs `integrationTest`, which requires a working Docker runtime and currently fails because Docker is unavailable in the implementation environment. See README for exact commands and verification limits; do not copy client Gradle task names.
+With JDK 21 and Docker Desktop Linux Engine on Windows, `./gradlew.bat build --rerun-tasks --console=plain` passed on 2026-12-30: six configuration/HTTP tests plus one real PostgreSQL integration test, no failures or skips. `docker compose config --quiet`, `docker compose up --build --detach` and `./scripts/smoke.ps1` passed, including volume persistence through container recreation and DB outage/recovery. Windows HTTP to the configured LAN IP passed, and the user separately confirmed both endpoints from a phone on the home LAN. See README for exact commands and verification limits; do not copy client Gradle task names.
 
 With implementation, test identity validation, HTTP behavior, repeated PUT/DELETE, uniqueness, migrations, and persistence across restarts using real PostgreSQL integration coverage where database behavior matters. Verify standalone startup before changing either client. Record HTTP smoke results separately for the developer machine and another LAN device; an in-process Ktor test does not prove LAN reachability.
 

@@ -1,6 +1,6 @@
 # Backend roadmap
 
-Milestone 1 is implemented but runtime acceptance is incomplete. Kotlin compilation, six configuration/HTTP tests and application distribution creation passed. Docker CLI/runtime is absent in the implementation environment: full `build` fails at Testcontainers Docker discovery, while image/Compose startup, real PostgreSQL migrations, volume restart and host/LAN HTTP remain unverified. Milestones 2–4 remain plans. The [architecture](architecture.md) defines boundaries and deferred choices.
+Milestone 1 is implemented and its Windows runtime checks passed on 2026-12-30: full Gradle build, seven tests including real PostgreSQL (no failures or skips), Docker image build/Compose startup, volume preservation through container recreation, DB outage/recovery and Windows HTTP to the configured LAN IP. The user separately confirmed both endpoints from a phone browser on the home LAN over HTTP, completing the standalone Windows/LAN acceptance checks. Milestones 2–4 remain plans. The [architecture](architecture.md) defines boundaries and deferred choices.
 
 ## 1. Standalone Windows and LAN MVP
 
@@ -8,7 +8,9 @@ Implement and verify the server independently of the KMP client:
 
 Implementation delivered: pinned Kotlin/JVM/Gradle/Ktor project; JDBC/HikariCP/Flyway persistence; stable UUID demo seed; BIGINT and composite unique/FK/check constraints; validated Film/Person HTTP API; loopback-default Compose publication, private PostgreSQL and named volume; HTTP/config tests; Docker-required PostgreSQL integration test; isolated PowerShell restart/outage smoke. README contains run commands and exact verification limits. No client, cloud, dashboard, registration or CI changes were made.
 
-Acceptance still pending: run `./gradlew.bat build` with Docker Desktop, validate/build/start Compose, run `./scripts/smoke.ps1` to prove volume persistence of `film/999`, then verify `/health` and GET favorites from a separate LAN device. No persistent database was started here, so no data-survived-restart result is claimed. No firewall rule was added. See README for phone URLs and the optional scoped firewall rule.
+Verified: `./gradlew.bat build --rerun-tasks --console=plain`, `docker compose config --quiet`, `docker compose up --build --detach`, Windows HTTP 200 for health/favorites, and `./scripts/smoke.ps1`. The isolated smoke proves `film/999` persisted through `down`/`up` with the same named volume; duplicate PUT/DELETE and DB outage/recovery passed. The primary stack remains running and the isolated smoke volume was retained. No existing volume was deleted and no firewall rule/network-profile change was made.
+
+Manual LAN acceptance: the user confirmed that both `/health` and `/v1/me/favorites` opened in a phone browser on the same home LAN over HTTP. The phone model/OS was not recorded; this is user-confirmed evidence, separate from the Windows host check. No firewall/profile change was necessary. See README for the optional Private/LocalSubnet rule if a future network setup blocks access.
 
 - Create a Kotlin/JVM Ktor application with a Gradle Wrapper and compatible, pinned dependencies.
 - Provide a reproducible Docker Compose local stack for the application and PostgreSQL, versioned migrations, and persistent database storage.
