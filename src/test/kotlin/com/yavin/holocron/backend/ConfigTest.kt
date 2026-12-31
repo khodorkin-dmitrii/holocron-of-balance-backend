@@ -4,7 +4,7 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class ConfigTest {
-    private val env = mapOf("DB_URL" to "jdbc:postgresql://db/demo", "DB_USER" to "demo", "DB_PASSWORD" to "fixture")
+    private val env = mapOf("MONGO_URI" to "mongodb://mongo:27017", "MONGO_DATABASE" to "demo")
 
     @Test
     fun `default and custom port`() {
@@ -20,5 +20,7 @@ class ConfigTest {
         for (key in env.keys) {
             assertThrows(IllegalArgumentException::class.java) { Config.fromEnvironment(env - key) }
         }
+        assertThrows(IllegalArgumentException::class.java) { Config.fromEnvironment(env + ("MONGO_USER" to "demo")) }
+        assertThrows(IllegalArgumentException::class.java) { Config.fromEnvironment(env + ("MONGO_PASSWORD" to "fixture")) }
     }
 }

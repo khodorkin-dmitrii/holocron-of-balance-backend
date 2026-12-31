@@ -2,9 +2,10 @@ package com.yavin.holocron.backend
 
 class Config(
     val port: Int,
-    val databaseUrl: String,
-    val databaseUser: String,
-    val databasePassword: String,
+    val mongoUri: String,
+    val mongoDatabase: String,
+    val mongoUser: String? = null,
+    val mongoPassword: String? = null,
 ) {
     companion object {
         fun fromEnvironment(env: Map<String, String> = System.getenv()): Config {
@@ -16,7 +17,10 @@ class Config(
             fun required(name: String): String = requireNotNull(env[name]?.takeIf { it.isNotBlank() }) {
                 "$name is required."
             }
-            return Config(port, required("DB_URL"), required("DB_USER"), required("DB_PASSWORD"))
+            val user = env["MONGO_USER"]?.takeIf { it.isNotBlank() }
+            val password = env["MONGO_PASSWORD"]?.takeIf { it.isNotBlank() }
+            require((user == null) == (password == null)) { "MONGO_USER and MONGO_PASSWORD must be supplied together." }
+            return Config(port, required("MONGO_URI"), required("MONGO_DATABASE"), user, password)
         }
     }
 }

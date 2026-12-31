@@ -9,13 +9,12 @@ import io.ktor.server.testing.testApplication
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
-import java.sql.SQLException
 
 class HttpContractTest {
     private class MemoryStore : FavoritesStore {
         val favorites = mutableSetOf<Favorite>()
         var healthy = true
-        private fun checkDatabase() { if (!healthy) throw SQLException("private connection/password") }
+        private fun checkDatabase() { if (!healthy) throw StorageUnavailableException() }
         override suspend fun list(): List<Favorite> {
             checkDatabase()
             return favorites.sortedWith(compareBy({ it.type }, { it.id }))

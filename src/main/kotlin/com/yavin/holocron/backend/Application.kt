@@ -14,7 +14,6 @@ import io.ktor.server.routing.put
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
-import java.sql.SQLException
 
 @Serializable
 data class ApiError(val error: String)
@@ -25,7 +24,7 @@ data class Health(val status: String)
 fun Application.favoritesModule(store: FavoritesStore) {
     install(ContentNegotiation) { json() }
     install(StatusPages) {
-        exception<SQLException> { call, _ ->
+        exception<StorageUnavailableException> { call, _ ->
             call.respond(HttpStatusCode.ServiceUnavailable, ApiError("Database is temporarily unavailable."))
         }
         exception<Throwable> { call, cause ->

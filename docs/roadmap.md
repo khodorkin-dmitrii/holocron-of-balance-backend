@@ -1,5 +1,13 @@
 # Backend roadmap
 
+## MongoDB storage experiment
+
+Branch: `experiment/mongodb-storage`. The stable PostgreSQL implementation remains at `fa542a8` on `main`. MongoDB storage, Int64/unique-index startup, unchanged HTTP behavior, a separate Compose volume, real MongoDB integration tests, HTTP transfer/reconciliation and guarded cutover/rollback are implemented. Full clean build passed (7 tests, 0 failures/skips); authenticated Compose smoke passed, including container recreation with retained MongoDB data and outage/recovery. Four source records were copied through HTTP to a clean dedicated staging target, with equal sets.
+
+PostgreSQL still serves the original LAN endpoint until the user confirms a short write-free client window. Final reconciliation must include removals since the preliminary copy. Full Android/Desktop end-to-end testing is deferred by the follow-up instruction. The original milestones below record the PostgreSQL baseline and later product scope; MongoDB execution status is recorded in README.
+
+## PostgreSQL baseline and product milestones
+
 Milestone 1 is implemented and its Windows runtime checks passed on 2026-12-30: full Gradle build, seven tests including real PostgreSQL (no failures or skips), Docker image build/Compose startup, volume preservation through container recreation, DB outage/recovery and Windows HTTP to the configured LAN IP. The user separately confirmed both endpoints from a phone browser on the home LAN over HTTP, completing the standalone Windows/LAN acceptance checks. Milestones 2–4 remain plans. The [architecture](architecture.md) defines boundaries and deferred choices.
 
 ## 1. Standalone Windows and LAN MVP

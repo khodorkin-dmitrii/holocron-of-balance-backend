@@ -29,3 +29,6 @@ interface FavoritesStore {
     suspend fun delete(favorite: Favorite)
     suspend fun isHealthy(): Boolean
 }
+
+// No connection diagnostics cross the storage/HTTP boundary.
+class StorageUnavailableException : RuntimeException()

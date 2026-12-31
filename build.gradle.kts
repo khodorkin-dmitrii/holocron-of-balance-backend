@@ -15,25 +15,23 @@ dependencies {
     implementation(libs.ktor.status)
     implementation(libs.coroutines)
     implementation(libs.serialization)
-    implementation(libs.postgres)
-    implementation(libs.hikari)
-    implementation(libs.flyway.core)
-    implementation(libs.flyway.postgres)
+    implementation(platform(libs.mongodb.bom))
+    implementation(libs.mongodb.coroutine)
     runtimeOnly(libs.logback)
     testImplementation(libs.ktor.test)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
-    testImplementation(libs.testcontainers.postgres)
+    testImplementation(libs.testcontainers.mongodb)
     testRuntimeOnly(libs.junit.launcher)
 }
 
-tasks.test { useJUnitPlatform { excludeTags("postgres") } }
+tasks.test { useJUnitPlatform { excludeTags("mongodb") } }
 val integrationTest by tasks.registering(Test::class) {
-    description = "Runs real PostgreSQL tests using Docker (required, never silently skipped)."
+    description = "Runs real MongoDB tests using Docker (required, never silently skipped)."
     group = "verification"
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
-    useJUnitPlatform { includeTags("postgres") }
+    useJUnitPlatform { includeTags("mongodb") }
     shouldRunAfter(tasks.test)
 }
 tasks.check { dependsOn(integrationTest) }
