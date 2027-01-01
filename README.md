@@ -1,118 +1,118 @@
 # Holocron of Balance Backend
 
-Standalone MongoDB-backed favorites API for Holocron of Balance. Android and Windows Desktop share the same HTTP contract and server-selected demo profile. Catalogs, dossiers, artwork and client source code remain outside this backend.
+A Kotlin/Ktor HTTP API that syncs favorites between the Android and Windows Desktop clients of Holocron of Balance. Favorites are stored in MongoDB, and Docker Compose runs the API and database locally.
 
-The demo profile ID is `00000000-0000-0000-0000-000000000001`. Clients send no profile ID, password or token. Anyone who can reach this trusted-LAN demo API can modify its shared favorites. Public deployment requires a separate authentication decision.
+**Companion app: [Holocron of Balance — Kotlin Multiplatform client](https://github.com/khodorkin-dmitrii/holocron-of-balance).** The API accepts film and person favorites as entity keys; catalogs, dossiers and artwork stay with the client. Clients fetch the shared favorites list through an explicit **Refresh** action.
 
-## Current status
+**Verified client flow:** a film added on a physical Android device appeared on Windows Desktop after Refresh. After it was removed on Desktop, the next Refresh on Android showed it as no longer favorited. This recorded journey used a **film**; see the [client smoke record](docs/mongodb-client-smoke.md).
 
-MongoDB is the sole application storage and Compose implementation. The Android -> Windows Refresh -> Windows delete -> Android Refresh journey passed on a physical Android device and the running Windows client. The test favorite was removed and all four original favorites were preserved. See the [client smoke record](docs/mongodb-client-smoke.md).
+## Quick Start
 
-The existing MongoDB volume now serves the original LAN API port 8080. Both clients are configured to that endpoint and have loaded Favorites. PostgreSQL containers, network and tagged images were removed; the old PostgreSQL named volume remains only as an offline data backup. Historical PostgreSQL source is preserved in Git at `fa542a8`.
+Use Docker Desktop running **Linux containers** with Docker Compose. Run these commands from the repository root in PowerShell.
 
-## Stack and storage
+### Local verification
 
-Pinned versions: Kotlin 2.4.10, JDK 21, Gradle Wrapper 9.1.0, Ktor CIO 3.5.1, Coroutines/serialization 1.11.0, official MongoDB Kotlin Coroutine Driver 5.6.4 (BOM), MongoDB server `8.0.17`, Testcontainers 1.21.4. See [the version catalog](gradle/libs.versions.toml).
-
-References: [official driver setup/BOM](https://www.mongodb.com/docs/drivers/kotlin/coroutine/current/getting-started/), [compatibility tables](https://www.mongodb.com/docs/drivers/compatibility/), [unique indexes](https://www.mongodb.com/docs/manual/core/index-unique/), [concurrent upserts](https://www.mongodb.com/docs/manual/reference/command/update/), [official image](https://hub.docker.com/_/mongo), [Testcontainers](https://java.testcontainers.org/modules/databases/mongodb/).
-
-Each favorite document contains string `profileId`, string `entityType`, **BSON Int64** `entityId`, and MongoDB's generated `_id`. Startup upserts the permanent demo profile and creates the compound unique index before HTTP opens. PUT uses an atomic upsert; a duplicate-key race is accepted only after the exact key is found. DELETE is idempotent. Reads filter by profile and sort by type and numeric ID with simple collation.
-
-The application uses the official coroutine driver behind `FavoritesStore`; cancellation is preserved. No JDBC, HikariCP, Flyway, SQL migrations or PostgreSQL runtime settings are used. Driver diagnostics and connection secrets are not returned by HTTP or logged.
-
-## Windows startup
-
-Prerequisites: Docker Desktop Linux Engine with Compose. JDK 21 is needed only for host Gradle builds/tests.
+Prepare the local configuration without overwriting an existing file:
 
 ```powershell
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-# Set MONGO_PASSWORD before initializing a fresh MongoDB volume.
+notepad.exe .env
+```
+
+Set `MONGO_PASSWORD` to a local password **before the first MongoDB startup**, then save the file. For this loopback setup, keep `API_BIND_ADDRESS=127.0.0.1` and `API_PUBLISHED_PORT=8080` from the example.
+
+```powershell
 docker compose config --quiet
 docker compose up --build --detach
-curl.exe --noproxy '*' --fail-with-body --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/health
+$baseUrl = 'http://127.0.0.1:8080'
+curl.exe --noproxy '*' --fail-with-body --retry 20 --retry-all-errors --retry-delay 1 --max-time 5 "$baseUrl/health"
 ```
 
-Compose has a stable default project name, `holocron-mongodb`, so these commands reuse the existing project and its `mongodb_data` volume. Tests override the project name explicitly to stay isolated. The API image runs as a non-root user. Only the API port is published; MongoDB is private to the Compose network. Startup waits for MongoDB liveness, then authenticates and initializes the profile/index before serving HTTP.
+Expect HTTP `200` and a `ready` status once the API and database are ready. Compose publishes only the API port and preserves MongoDB data in a named volume.
 
-| Variable | Meaning |
-| --- | --- |
-| `PORT` | Internal API listener port, default 8080 |
-| `API_BIND_ADDRESS` | Host publication address, default 127.0.0.1 |
-| `API_PUBLISHED_PORT` | Host publication port, default 8080 |
-| `MONGO_DATABASE` | Application database, default `holocron` in Compose |
-| `MONGO_USER` / `MONGO_PASSWORD` | Private MongoDB credentials initialized in `admin` on an empty volume |
-| `MONGO_URI` | Compose sets `mongodb://mongo:27017`; set separately for a host JVM run |
+### Connect Android and Desktop over LAN
 
-For the current LAN setup `.env` contains the host's actual LAN IPv4, so use that address instead of loopback. Credentials are supplied separately from the URI. Changing initialization credentials does not alter users in an existing volume. The JVM does not automatically read `.env`; `./gradlew.bat run` requires the MongoDB variables in process environment.
+Find the Windows host's home-network IPv4 with `ipconfig`. In `.env`, replace `<Windows-IPv4>` with that address:
 
-Normal shutdown/restart retains data:
+```dotenv
+API_BIND_ADDRESS=<Windows-IPv4>
+API_PUBLISHED_PORT=8080
+```
+
+Apply the publication change and check the **LAN URL from Windows**:
 
 ```powershell
-docker compose down
 docker compose up --detach
+$baseUrl = 'http://<Windows-IPv4>:8080'
+curl.exe --noproxy '*' --fail-with-body --retry 20 --retry-all-errors --retry-delay 1 --max-time 5 "$baseUrl/health"
 ```
 
-Do not add `--volumes` when restarting. The old `.env.postgres` is an ignored historical backup, not the current application configuration. Existing local secrets were preserved when `.env` was switched to MongoDB.
+In both clients, open **Favorites**, set **Server URL** to `http://<Windows-IPv4>:8080`, select **Save server**, then **Refresh**. When the API is published only on the LAN address, use that address for host checks too. On Android, `127.0.0.1` refers to the phone itself.
 
-## HTTP contract
+**Shared demo profile, no API authentication:** any client with access to the API can read and change the same favorites. Use a trusted home network. See [runtime and LAN operations](docs/architecture.md#runtime-operations) for configuration, shutdown and firewall diagnostics.
 
-| Request | Response |
+## HTTP API
+
+| Method and route | Result |
 | --- | --- |
-| `GET /health` | `200 {"status":"ready"}` after initialization and a live DB ping; `503` when unavailable |
-| `GET /v1/me/favorites` | `200` JSON array, empty `[]`, sorted by type then numeric ID |
-| `PUT /v1/me/favorites/{type}/{id}` | `204`, including an existing key |
-| `DELETE /v1/me/favorites/{type}/{id}` | `204`, including a missing key |
+| `GET /health` | `200` when ready and the database responds; `503` when unavailable |
+| `GET /v1/me/favorites` | `200` JSON array, sorted by type and numeric ID; empty list is `[]` |
+| `PUT /v1/me/favorites/{type}/{id}` | `204`, whether the favorite is new or already present |
+| `DELETE /v1/me/favorites/{type}/{id}` | `204`, whether the favorite existed or was already absent |
 
-Only lowercase `film` and `person` and positive signed Long IDs (`1..9223372036854775807`) are accepted. Path IDs contain decimal digits; leading zeroes normalize. Unknown formal keys such as `film/999` remain valid. JSON has explicit `type` and numeric `id`, e.g. `[{"type":"film","id":2}]`; clients must preserve 64-bit precision.
+Supported types are lowercase `film` and `person`. IDs are positive signed 64-bit integers. Formally valid unknown keys, such as `film/999`, are accepted without a catalog lookup. Invalid types or IDs return `400`; database failures return a controlled `503` response.
 
-Invalid inputs return the existing `400 {"error":"..."}` validation messages. Missing route segments return `404`. Database failures return `503 {"error":"Database is temporarily unavailable."}`; unexpected failures return generic `500`. No client refresh/offline-write policy or outcome guarantee after a lost response is introduced by storage selection.
+Example favorites response:
 
-Manual smoke for a deliberately selected test key (do not remove an existing user favorite):
+```json
+[{"type":"film","id":2}]
+```
+
+Read the current list using `$baseUrl` from the Quick Start you followed:
 
 ```powershell
-$baseUrl = 'http://<Windows-IPv4>:8080'
-curl.exe --noproxy '*' --fail-with-body "$baseUrl/health"
 curl.exe --noproxy '*' --fail-with-body "$baseUrl/v1/me/favorites"
-curl.exe --noproxy '*' --fail-with-body -i -X PUT "$baseUrl/v1/me/favorites/film/999"
-curl.exe --noproxy '*' --fail-with-body -i -X PUT "$baseUrl/v1/me/favorites/film/999"
-curl.exe --noproxy '*' --fail-with-body "$baseUrl/v1/me/favorites"
-curl.exe --noproxy '*' --fail-with-body -i -X DELETE "$baseUrl/v1/me/favorites/film/999"
-curl.exe --noproxy '*' --fail-with-body -i -X DELETE "$baseUrl/v1/me/favorites/film/999"
 ```
 
-## Home LAN and Docker Desktop
+For a write/delete check, use the isolated smoke instead of choosing a key in a user's list:
 
-Set `API_BIND_ADDRESS` in ignored `.env` to the Windows adapter's current home-LAN IPv4. Both clients use `http://<Windows-IPv4>:8080`. Android's `127.0.0.1` refers to the phone, not the Windows host. The current physical-client smoke passed without a firewall or network-category change.
-
-Docker Desktop shows a single `holocron-mongodb` application with `api` and `mongo`. For data inspection use the API GET route, or the MongoDB container's Shell/Exec tab; PostgreSQL/psql is no longer part of the running stack. Inspect database metadata without printing credentials:
-
-```javascript
-// In mongosh inside the MongoDB container:
-db.getSiblingDB('admin').auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD)
-db.getSiblingDB('holocron').favorites.countDocuments({})
+```powershell
+.\scripts\smoke.ps1
 ```
 
-If another trusted home network blocks TCP 8080, a Private-profile inbound rule scoped to LocalSubnet can be explicitly authorized by an administrator. A Private rule does not apply to a Public network category. No firewall rule was added by this task; do not expose the unauthenticated demo through router port forwarding.
+It creates a fresh Compose project and volume on loopback port 18080, verifies repeated PUT/DELETE and persistence, then stops its own stack. Existing application favorites are preserved.
+
+## Design
+
+MongoDB stores one document per favorite. A compound unique index on profile, entity type and entity ID is created before the API starts accepting requests. It prevents duplicate membership, including concurrent additions. PUT ensures a favorite exists; DELETE ensures it is absent. Repeating either operation gives the same desired result.
+
+The service moved from PostgreSQL to MongoDB while preserving the HTTP contract used by both clients. Storage remains behind `FavoritesStore`; the API exposes explicit type/ID pairs independently of provider URLs or Kotlin debug strings.
+
+See the [architecture](docs/architecture.md) for the schema, profile identity, upsert behavior and recovery history. Dependency versions live in the [version catalog](gradle/libs.versions.toml); container image versions are defined in [Compose](compose.yaml) and the [Dockerfile](Dockerfile).
 
 ## Verification
 
+With JDK 21 and Docker Desktop Linux Engine available:
+
 ```powershell
-./gradlew.bat build --console=plain
-./scripts/smoke.ps1
-# Optional Windows operator-script checks (Python is not an application dependency):
-python scripts/test-transfer.py
+.\gradlew.bat build --console=plain
+.\scripts\smoke.ps1
 ```
 
-Six config/HTTP tests and one real MongoDB Testcontainers test cover validation/status/JSON, unique index/seed, BSON Int64, large IDs, 80 parallel PUTs, repeated DELETE, client reopening and database outage/recovery. The test pauses/unpauses MongoDB while retaining the same client/endpoint. The authenticated Compose smoke separately performs real database stop/start and full container recreation against the same named volume. It verifies persisted `film/999`, duplicate mutations and HTTP 503/recovery; its data and retained volume are isolated from the main application.
+Previously recorded results are summarized in the [roadmap](docs/roadmap.md#current-delivered-backend) and [physical-client smoke record](docs/mongodb-client-smoke.md):
 
-The optional HTTP transfer utility remains provider-independent. Its fixture test covers exact Long limits, target-only deletions, changes since an initial copy and an empty source. It is not a second database implementation.
+- Seven tests passed, including real MongoDB through Testcontainers, BSON Int64 IDs, repeated operations and 80 parallel PUTs.
+- The Compose smoke preserved a favorite through container recreation with the same volume and verified database outage responses and recovery.
+- The physical Android ↔ Windows Desktop film journey passed with explicit Refresh actions. The test favorite was removed and all four original favorites were preserved.
 
-## Historical data and recovery
+These records describe completed checks, not real-time synchronization or a full client regression suite. Optional HTTP-transfer helper checks are described in [runtime operations](docs/architecture.md#runtime-operations).
 
-The obsolete PostgreSQL Compose manifest and one-time switch script have been removed. Old PostgreSQL code remains in Git at `fa542a8`, and its named data volume is retained offline. Recovery to PostgreSQL would be a separate operation requiring the historical source/image to be rebuilt and, if newer MongoDB writes exist, an explicitly verified reverse HTTP transfer. The old snapshot is not automatically synchronized. No application volume was deleted during promotion.
+## Documentation
 
-## Documentation and disclaimer
+- [Architecture and runtime operations](docs/architecture.md)
+- [Roadmap](docs/roadmap.md)
+- [Android and Windows Desktop smoke record](docs/mongodb-client-smoke.md)
 
-[Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Client smoke](docs/mongodb-client-smoke.md) · [Agent instructions](AGENTS.md).
+## Disclaimer
 
 Unofficial, non-commercial fan and educational project; not affiliated with or endorsed by Lucasfilm or Disney.

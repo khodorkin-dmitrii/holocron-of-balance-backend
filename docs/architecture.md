@@ -4,7 +4,7 @@ MongoDB is the sole current backend storage implementation. The existing Favorit
 
 ## Runtime and ownership
 
-The implementation is a standalone Kotlin/JVM Ktor CIO service with the official MongoDB Kotlin Coroutine Driver. MongoDB is the source of truth in the current application; JDBC, HikariCP, Flyway and SQL resources are removed from its runtime. Compose runs MongoDB privately on its internal network with a dedicated named volume. The in-memory store exists only in HTTP tests. Versions and configuration are documented in [README](../README.md).
+The implementation is a standalone Kotlin/JVM Ktor CIO service with the official MongoDB Kotlin Coroutine Driver. MongoDB is the source of truth in the current application; JDBC, HikariCP, Flyway and SQL resources are removed from its runtime. Compose runs MongoDB privately on its internal network with a dedicated named volume. The in-memory store exists only in HTTP tests. Application dependency versions are pinned in the [version catalog](../gradle/libs.versions.toml), container versions in [Compose](../compose.yaml) and the [Dockerfile](../Dockerfile). Runtime configuration is documented below; the [README](../README.md) contains the quick start.
 
 | Data | Owner in the MVP |
 | --- | --- |
@@ -70,13 +70,68 @@ Any client that can reach the unauthenticated demo API on the home LAN can modif
 
 The API still listens on `0.0.0.0` with environment `PORT` (default 8080). Compose publishes only its configured host address/port; MongoDB has no host port and uses a project-scoped `mongodb_data` volume. Credentials and LAN addresses remain in ignored runtime files. MongoDB username/password are supplied separately from the URI. Compose waits for MongoDB liveness, then the application authenticates and creates the profile/index before HTTP startup. This trusted-LAN demo still has no API authentication.
 
+## Runtime operations
+
+### Environment and host JVM execution
+
+The ignored `.env` is the current Compose configuration. Start from [.env.example](../.env.example) only when creating a new file; do not overwrite existing settings or secrets. Set `MONGO_PASSWORD` before initializing an empty MongoDB volume.
+
+| Variable | Meaning |
+| --- | --- |
+| `PORT` | API listener inside the container, default 8080 |
+| `API_BIND_ADDRESS` | Host publication address, default 127.0.0.1 |
+| `API_PUBLISHED_PORT` | Host publication port, default 8080 |
+| `MONGO_DATABASE` | Application database, default `holocron` in Compose |
+| `MONGO_USER` / `MONGO_PASSWORD` | Private MongoDB credentials initialized in `admin` on an empty volume |
+| `MONGO_URI` | Compose sets `mongodb://mongo:27017`; set separately for a host JVM run |
+
+MongoDB credentials are supplied separately from the URI. Changing initialization environment variables does not alter users in an existing volume. The JVM does not automatically read `.env`: for `./gradlew.bat run`, supply the MongoDB variables in process environment and use a reachable database. The provided Compose database remains private to its network. API authentication is independent of database credentials and is not implemented for this shared demo.
+
+### Shutdown and data preservation
+
+The stable Compose project name is `holocron-mongodb`. Normal shutdown and restart retain its named `mongodb_data` volume:
+
+```powershell
+docker compose down
+docker compose up --detach
+```
+
+Do not add `--volumes` when restarting or troubleshooting. The API image runs as a non-root user. Initialization waits for MongoDB liveness, authenticates and awaits profile/index setup before opening HTTP.
+
+### LAN and firewall diagnostics
+
+When `API_BIND_ADDRESS` is a Windows LAN IPv4, use `http://<Windows-IPv4>:8080` for both Windows checks and client Server URL. A request from Windows to its own LAN IP does not prove physical-device access. On a phone, loopback refers to the phone. Check the active adapter's IPv4 with `ipconfig`; guest Wi-Fi/client isolation can also prevent reaching the Windows host.
+
+The recorded physical-client check needed no firewall or network-category change. If a different trusted home network blocks TCP 8080, inspect its profile with `Get-NetConnectionProfile`. An administrator can explicitly authorize a Private-profile inbound rule scoped to LocalSubnet. A Private rule will not apply while the interface is Public. Do not widen access or configure router port forwarding for the unauthenticated demo as a troubleshooting shortcut.
+
+### Inspecting MongoDB in Docker Desktop
+
+Docker Desktop shows the `holocron-mongodb` project with `api` and `mongo`. Open the MongoDB container's Shell/Exec tab, run `mongosh`, and authenticate without printing credentials:
+
+```javascript
+db.getSiblingDB('admin').auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD)
+db.getSiblingDB('holocron').favorites.countDocuments({})
+```
+
+Replace `holocron` with the configured database name if it differs. PostgreSQL/psql is no longer part of the running stack.
+
+### Optional transfer-helper verification
+
+The provider-independent HTTP utility has an isolated synthetic fixture check:
+
+```powershell
+python scripts/test-transfer.py
+```
+
+It requires Python 3 and Windows PowerShell, neither of which is an additional application runtime dependency. It checks exact Long limits, target-only deletions, changes since an initial copy and an empty source. The main application database is not used by these fixtures.
+
 ## Deployment lifecycle and historical migration
 
 Compose has a stable default project name, `holocron-mongodb`, so ordinary `docker compose up` reads the current ignored `.env` and reuses the existing `mongodb_data` volume. Only the API port is published. Tests override the project name explicitly to isolate data. The actual host IPv4 and MongoDB credentials remain local configuration; no host-specific addresses are committed.
 
 The earlier experiment copied four favorites through the same HTTP GET/PUT contract into an independent clean MongoDB target. The user later made further SQL migration optional and requested direct physical-client testing and complete promotion after success. No new SQL-to-Mongo transfer was necessary for promotion: the tested MongoDB volume itself moved from the test LAN port to the primary port 8080. Its before/after identity sets were compared and matched.
 
-After both clients reloaded the primary URL, the old PostgreSQL containers, network and tagged images were removed. The obsolete PostgreSQL manifest and one-time switch script were removed from the working source. Git retains the historical implementation and the original SQL named volume remains an offline backup, not a second runtime. Returning to that implementation would require an explicit recovery operation, rebuilding historical source and transferring any newer MongoDB writes; the old snapshot is not synchronized automatically.
+After both clients reloaded the primary URL, the old PostgreSQL containers, network and tagged images were removed. The obsolete PostgreSQL manifest and one-time switch script were removed from the working source. Git retains the historical implementation and the original SQL named volume remains an offline backup, not a second runtime. Returning to that implementation would require an explicit recovery operation, rebuilding historical source and transferring any newer MongoDB writes; the old snapshot is not synchronized automatically. The ignored `.env.postgres` is a historical credential/configuration backup, not the current application configuration; it must not replace the active MongoDB `.env`. Before any recovery, identify the actual retained PostgreSQL volume and compare the restored set with the current MongoDB set. Reusing the old snapshot alone would omit changes made after promotion. Existing local secrets were preserved when `.env` was switched to MongoDB, and no application volume was deleted.
 
 The remaining HTTP transfer helper is provider-independent and is tested with synthetic HTTP fixtures including Long.MAX_VALUE and source-side deletions. It does not introduce another storage provider into the application.
 
