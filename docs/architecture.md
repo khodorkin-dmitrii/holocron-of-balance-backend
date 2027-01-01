@@ -1,14 +1,14 @@
 # MVP architecture
 
-This experiment replaces PostgreSQL storage with MongoDB behind the existing FavoritesStore contract. The original PostgreSQL implementation remains at Git commit `fa542a8` on `main`, with a separately tagged rollback image and retained volume. MongoDB compilation, seven tests (including a real MongoDB integration test), authenticated Compose startup and HTTP volume-recreation/outage smoke have passed. Four demo favorites have been copied through HTTP to a separate staging endpoint and compared as a set. Final LAN cutover requires an explicitly confirmed write-free window; see README for the actual execution record.
+MongoDB is the sole current backend storage implementation. The existing FavoritesStore and Android/Desktop HTTP contracts remain unchanged. A real Android -> Windows -> Android synchronization journey passed and preserved all four original favorites; see the [smoke record](mongodb-client-smoke.md). The same MongoDB volume now serves the original LAN port 8080 and both clients have successfully loaded it. Historical PostgreSQL source remains at Git commit `fa542a8`; its running stack, tagged images and active Compose/switch configuration have been removed, with the old data volume retained offline.
 
 ## Runtime and ownership
 
-The implementation is a standalone Kotlin/JVM Ktor CIO service with the official MongoDB Kotlin Coroutine Driver. MongoDB is the source of truth in this branch; JDBC, HikariCP, Flyway and SQL resources are removed from its runtime. Compose runs MongoDB privately on its internal network with a dedicated named volume. The in-memory store exists only in HTTP tests. Versions and configuration are documented in [README](../README.md).
+The implementation is a standalone Kotlin/JVM Ktor CIO service with the official MongoDB Kotlin Coroutine Driver. MongoDB is the source of truth in the current application; JDBC, HikariCP, Flyway and SQL resources are removed from its runtime. Compose runs MongoDB privately on its internal network with a dedicated named volume. The in-memory store exists only in HTTP tests. Versions and configuration are documented in [README](../README.md).
 
 | Data | Owner in the MVP |
 | --- | --- |
-| Demo profile and favorite membership | Backend / MongoDB in this experiment |
+| Demo profile and favorite membership | Backend / MongoDB |
 | Entity names and local search reference data | Existing bundled client reference catalog and SQLDelight import |
 | Dossiers and relationships | Existing SWAPI sources and client SQLDelight cache-on-read |
 | Artwork and its addressing | Existing client integration and asset sources |
@@ -62,7 +62,7 @@ PUT and DELETE set the desired state. Repeated PUT must not duplicate membership
 
 Only lowercase `film` and `person` and positive signed 64-bit IDs are accepted. The path ID must contain decimal digits (leading zeroes normalize); unsupported types, nonpositive/nonnumeric IDs and overflow produce controlled `400` JSON `{"error":"..."}`. Missing path segments do not match a route (`404`). IDs are JSON numbers, not strings; consumers must preserve 64-bit precision. Database failures return a generic `503` JSON error; unexpected exceptions return generic `500`. MongoDB driver logging is suppressed to avoid connection diagnostics revealing secrets. No request-body/profile parameter is required or used.
 
-The current GET returns the full small demo set without pagination. Individual statements commit before acknowledging success. Concurrent opposite operations follow MongoDB single-document atomic write ordering; there is no cross-device version, last-client-timestamp ordering, or delivery guarantee after a lost HTTP response. These client reconciliation choices remain deferred.
+The current GET returns the full small demo set without pagination. Individual writes are acknowledged before HTTP success. Concurrent opposite operations follow MongoDB single-document atomic write ordering; there is no cross-device version, last-client-timestamp ordering, or delivery guarantee after a lost HTTP response. These client reconciliation choices remain deferred.
 
 ## LAN access and configuration
 
@@ -70,24 +70,26 @@ Any client that can reach the unauthenticated demo API on the home LAN can modif
 
 The API still listens on `0.0.0.0` with environment `PORT` (default 8080). Compose publishes only its configured host address/port; MongoDB has no host port and uses a project-scoped `mongodb_data` volume. Credentials and LAN addresses remain in ignored runtime files. MongoDB username/password are supplied separately from the URI. Compose waits for MongoDB liveness, then the application authenticates and creates the profile/index before HTTP startup. This trusted-LAN demo still has no API authentication.
 
-## Transfer, cutover and rollback
+## Deployment lifecycle and historical migration
 
-The baseline PostgreSQL project/image/volume remain intact while `holocron-mongodb` runs on a separate loopback port. Migration and smoke use separate Compose projects/volumes. `transfer-favorites.ps1` reads the complete source through GET, upserts pairs through PUT, optionally removes target-only pairs through DELETE, and compares source/target sets. The target must be empty for the preliminary copy. Counts are printed; favorites snapshots and credentials are not logged or committed.
+Compose has a stable default project name, `holocron-mongodb`, so ordinary `docker compose up` reads the current ignored `.env` and reuses the existing `mongodb_data` volume. Only the API port is published. Tests override the project name explicitly to isolate data. The actual host IPv4 and MongoDB credentials remain local configuration; no host-specific addresses are committed.
 
-`switch-to-mongodb.ps1` refuses to run without confirmation of a write-free client window. It reconciles against a fresh PostgreSQL list, saves an ignored final snapshot and rechecks both sets immediately before stopping PostgreSQL. It retains the old volume, publishes MongoDB on the original LAN endpoint, and verifies health and exact set equality. Failure before stopping leaves PostgreSQL serving; failure after stopping restores the retained PostgreSQL image/configuration and checks its data. The only publication settings changed are in ignored `.env.mongodb`.
+The earlier experiment copied four favorites through the same HTTP GET/PUT contract into an independent clean MongoDB target. The user later made further SQL migration optional and requested direct physical-client testing and complete promotion after success. No new SQL-to-Mongo transfer was necessary for promotion: the tested MongoDB volume itself moved from the test LAN port to the primary port 8080. Its before/after identity sets were compared and matched.
 
-The rollback Compose manifest never builds the experiment as PostgreSQL; it references the preserved baseline image and original project-scoped volume. The PostgreSQL source is still available in Git. A later rollback after new MongoDB writes requires a **separate reverse HTTP transfer/reconciliation under another write pause**; the retained PostgreSQL snapshot is not automatically synchronized. Both databases' volumes must be preserved. Exact preparation, switching and rollback commands are in README.
+After both clients reloaded the primary URL, the old PostgreSQL containers, network and tagged images were removed. The obsolete PostgreSQL manifest and one-time switch script were removed from the working source. Git retains the historical implementation and the original SQL named volume remains an offline backup, not a second runtime. Returning to that implementation would require an explicit recovery operation, rebuilding historical source and transferring any newer MongoDB writes; the old snapshot is not synchronized automatically.
 
-## Client compatibility and deferred end-to-end checks
+The remaining HTTP transfer helper is provider-independent and is tested with synthetic HTTP fixtures including Long.MAX_VALUE and source-side deletions. It does not introduce another storage provider into the application.
 
-The current client FavoritesApi was read without modification: GET decodes explicit type/id (Long), and PUT/DELETE require 204 at the same routes. This branch preserves those contracts and the existing Server URL. The user reports Android/Desktop integration already works with PostgreSQL. Full Android add -> Desktop Refresh -> Desktop delete -> Android Refresh on MongoDB is deferred by the follow-up instruction; it must preserve the original user favorites and remove only a deliberately chosen test film. Existing catalog/dossier cache-on-read remains independent.
+## Client compatibility and physical verification
 
-This storage migration does not change client refresh, offline-write or reconciliation policy. A lost response can leave a write outcome uncertain, including during database recovery; no new cross-device ordering guarantee is implied. User favorites are imported only from the old HTTP API, never inferred from cached or visited dossiers.
+The current client FavoritesApi was read without modification: GET decodes explicit type/id (Long), and PUT/DELETE require 204 at the same routes. Those contracts remain unchanged. The installed physical Android client and running Windows client passed add -> Desktop Refresh -> Desktop delete -> Android Refresh against MongoDB. Only absent test key film/3 was created and removed, and both original four-record sets were verified unchanged. After promotion both clients were saved back to the original primary Server URL and reloaded Favorites. Existing catalog/dossier cache-on-read remains independent.
+
+Storage selection does not change client refresh, offline-write or reconciliation policy. A lost response can leave a write outcome uncertain, including during database recovery; no new cross-device ordering guarantee is implied. User favorites are imported only from the old HTTP API, never inferred from cached or visited dossiers.
 
 ## Verification strategy and remaining choices
 
 - Six configuration/HTTP tests preserve the contract without a real DB.
 - One real MongoDB integration test verifies stable profile/index, unique-key enforcement, BSON Int64, Long range, numeric order, 80 parallel PUTs, repeated DELETE, client reopening and outage/recovery. It pauses/unpauses the server to retain Testcontainers' ephemeral host endpoint while the same application client remains alive.
 - The authenticated Compose HTTP smoke runs independently of migration data, recreates containers against the same named MongoDB volume, checks persisted `film/999`, repeated mutations, actual database stop/start and HTTP 503/recovery. It retains its volume and stops only its own stack.
-- The primary transfer/cutover is accepted only after final source/target set comparison during the agreed pause. Full physical-client testing is explicitly deferred; source compatibility and server HTTP checks do not substitute for it.
+- The physical-client smoke is recorded separately from server tests. It validates minimal real synchronization, not the entire offline/conflict/lifecycle regression matrix. Promotion reused the same MongoDB volume and compared its before/after favorite sets.
 - Published catalog key semantics across releases and future public authentication/deployment remain separate decisions.

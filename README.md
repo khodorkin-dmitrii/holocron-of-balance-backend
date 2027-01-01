@@ -1,139 +1,118 @@
-# Holocron of Balance Backend — MongoDB experiment
+# Holocron of Balance Backend
 
-Standalone favorites API for Holocron of Balance. This branch replaces PostgreSQL storage with MongoDB while preserving the Android/Desktop HTTP contract. Catalogs, dossiers, artwork and client code remain outside this backend.
+Standalone MongoDB-backed favorites API for Holocron of Balance. Android and Windows Desktop share the same HTTP contract and server-selected demo profile. Catalogs, dossiers, artwork and client source code remain outside this backend.
 
-The API always selects the same public demo profile ID, `00000000-0000-0000-0000-000000000001`. Clients send no profile ID, password or token. Anyone who can reach this trusted-LAN demo API can modify the shared favorites list.
+The demo profile ID is `00000000-0000-0000-0000-000000000001`. Clients send no profile ID, password or token. Anyone who can reach this trusted-LAN demo API can modify its shared favorites. Public deployment requires a separate authentication decision.
+
+## Current status
+
+MongoDB is the sole application storage and Compose implementation. The Android -> Windows Refresh -> Windows delete -> Android Refresh journey passed on a physical Android device and the running Windows client. The test favorite was removed and all four original favorites were preserved. See the [client smoke record](docs/mongodb-client-smoke.md).
+
+The existing MongoDB volume now serves the original LAN API port 8080. Both clients are configured to that endpoint and have loaded Favorites. PostgreSQL containers, network and tagged images were removed; the old PostgreSQL named volume remains only as an offline data backup. Historical PostgreSQL source is preserved in Git at `fa542a8`.
 
 ## Stack and storage
 
-Kotlin 2.4.10, JDK 21, Gradle Wrapper 9.1.0, Ktor CIO 3.5.1, Coroutines/serialization 1.11.0 and the **official MongoDB Kotlin Coroutine Driver 5.6.4**, aligned by its BOM. Server image: `mongo:8.0.17`. Testcontainers remains 1.21.4. Versions are pinned in [the version catalog](gradle/libs.versions.toml); this task does not upgrade unrelated dependencies.
+Pinned versions: Kotlin 2.4.10, JDK 21, Gradle Wrapper 9.1.0, Ktor CIO 3.5.1, Coroutines/serialization 1.11.0, official MongoDB Kotlin Coroutine Driver 5.6.4 (BOM), MongoDB server `8.0.17`, Testcontainers 1.21.4. See [the version catalog](gradle/libs.versions.toml).
 
-Compatibility and API references: [official Kotlin driver setup/BOM](https://www.mongodb.com/docs/drivers/kotlin/coroutine/current/getting-started/), [driver/server compatibility](https://www.mongodb.com/docs/drivers/compatibility/), [unique indexes](https://www.mongodb.com/docs/manual/core/index-unique/), [concurrent upserts](https://www.mongodb.com/docs/manual/reference/command/update/), [official Mongo image](https://hub.docker.com/_/mongo), [Testcontainers MongoDB](https://java.testcontainers.org/modules/databases/mongodb/). Compilation and real-server integration checks verify the selected versions on this project's JDK/Kotlin stack; no Kotlin-object BSON serializer is needed because persistence uses explicit BSON Documents.
+References: [official driver setup/BOM](https://www.mongodb.com/docs/drivers/kotlin/coroutine/current/getting-started/), [compatibility tables](https://www.mongodb.com/docs/drivers/compatibility/), [unique indexes](https://www.mongodb.com/docs/manual/core/index-unique/), [concurrent upserts](https://www.mongodb.com/docs/manual/reference/command/update/), [official image](https://hub.docker.com/_/mongo), [Testcontainers](https://java.testcontainers.org/modules/databases/mongodb/).
 
-`profiles` contains the stable demo `_id`. Each document in `favorites` contains `profileId` (string), `entityType` (string), `entityId` (**BSON Int64**), plus MongoDB's generated `_id`. Initialization upserts the demo profile and creates the unique `(profileId, entityType, entityId)` index **before HTTP starts**. PUT uses an atomic upsert; a racing duplicate-key result is acknowledged only after the exact key is found. DELETE is idempotent. Reads filter by the demo profile and use simple collation, type ordering and numeric ID ordering.
+Each favorite document contains string `profileId`, string `entityType`, **BSON Int64** `entityId`, and MongoDB's generated `_id`. Startup upserts the permanent demo profile and creates the compound unique index before HTTP opens. PUT uses an atomic upsert; a duplicate-key race is accepted only after the exact key is found. DELETE is idempotent. Reads filter by profile and sort by type and numeric ID with simple collation.
 
-The existing `FavoritesStore` boundary remains. JDBC, HikariCP, Flyway, SQL migrations and SQL runtime settings are removed from the MongoDB application. The PostgreSQL source is preserved at commit `fa542a8` on `main`; [the rollback Compose file](compose.postgres.yaml) runs its separately preserved image rather than building this branch as PostgreSQL.
+The application uses the official coroutine driver behind `FavoritesStore`; cancellation is preserved. No JDBC, HikariCP, Flyway, SQL migrations or PostgreSQL runtime settings are used. Driver diagnostics and connection secrets are not returned by HTTP or logged.
 
-## Windows startup and parallel staging
+## Windows startup
 
-Prerequisites: Docker Desktop Linux Engine/Compose and, for host builds, JDK 21. The API container runs as a non-root user. MongoDB has no published host port and has its own project-scoped named `mongodb_data` volume.
-
-Preserve the existing PostgreSQL `.env`. Use a separate ignored MongoDB file:
+Prerequisites: Docker Desktop Linux Engine with Compose. JDK 21 is needed only for host Gradle builds/tests.
 
 ```powershell
-if (-not (Test-Path .env.mongodb)) { Copy-Item .env.example .env.mongodb }
-# Set a new MONGO_PASSWORD in .env.mongodb; keep credentials private.
-# For parallel staging set API_BIND_ADDRESS=127.0.0.1 and API_PUBLISHED_PORT=18081.
-docker compose --env-file .env.mongodb -p holocron-mongodb config --quiet
-docker compose --env-file .env.mongodb -p holocron-mongodb up --build --detach
-curl.exe --noproxy '*' --fail-with-body --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:18081/health
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+# Set MONGO_PASSWORD before initializing a fresh MongoDB volume.
+docker compose config --quiet
+docker compose up --build --detach
+curl.exe --noproxy '*' --fail-with-body --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/health
 ```
+
+Compose has a stable default project name, `holocron-mongodb`, so these commands reuse the existing project and its `mongodb_data` volume. Tests override the project name explicitly to stay isolated. The API image runs as a non-root user. Only the API port is published; MongoDB is private to the Compose network. Startup waits for MongoDB liveness, then authenticates and initializes the profile/index before serving HTTP.
 
 | Variable | Meaning |
 | --- | --- |
-| `PORT` | Internal API port, default 8080 |
+| `PORT` | Internal API listener port, default 8080 |
 | `API_BIND_ADDRESS` | Host publication address, default 127.0.0.1 |
-| `API_PUBLISHED_PORT` | Host publication port, default 8080; staging uses 18081 |
+| `API_PUBLISHED_PORT` | Host publication port, default 8080 |
 | `MONGO_DATABASE` | Application database, default `holocron` in Compose |
-| `MONGO_USER` / `MONGO_PASSWORD` | MongoDB credentials; Compose initializes its private database user on an empty volume |
-| `MONGO_URI` | Set by Compose to `mongodb://mongo:27017`; required for a host JVM launch |
+| `MONGO_USER` / `MONGO_PASSWORD` | Private MongoDB credentials initialized in `admin` on an empty volume |
+| `MONGO_URI` | Compose sets `mongodb://mongo:27017`; set separately for a host JVM run |
 
-Credentials are supplied separately from the URI and are never logged. For the local Compose demo the MongoDB user is initialized in `admin`; API authentication remains outside this task. Changing initialization credentials does not change users in an existing volume. `.env` files are read by Compose, not automatically by the JVM. A host launch requires the MongoDB variables in process environment, then `./gradlew.bat run`.
+For the current LAN setup `.env` contains the host's actual LAN IPv4, so use that address instead of loopback. Credentials are supplied separately from the URI. Changing initialization credentials does not alter users in an existing volume. The JVM does not automatically read `.env`; `./gradlew.bat run` requires the MongoDB variables in process environment.
 
-Use the same project name for normal restarts:
+Normal shutdown/restart retains data:
 
 ```powershell
-docker compose --env-file .env.mongodb -p holocron-mongodb down
-docker compose --env-file .env.mongodb -p holocron-mongodb up --detach
+docker compose down
+docker compose up --detach
 ```
 
-Do not add `--volumes` to a restart. Do not run the PostgreSQL rollback manifest under the MongoDB project name, or vice versa.
+Do not add `--volumes` when restarting. The old `.env.postgres` is an ignored historical backup, not the current application configuration. Existing local secrets were preserved when `.env` was switched to MongoDB.
 
-## Unchanged HTTP contract
+## HTTP contract
 
 | Request | Response |
 | --- | --- |
-| `GET /health` | `200 {"status":"ready"}` after initialization and a live MongoDB ping; `503` while DB is unavailable |
-| `GET /v1/me/favorites` | `200` JSON array, empty `[]`, ordered by type then numeric ID |
+| `GET /health` | `200 {"status":"ready"}` after initialization and a live DB ping; `503` when unavailable |
+| `GET /v1/me/favorites` | `200` JSON array, empty `[]`, sorted by type then numeric ID |
 | `PUT /v1/me/favorites/{type}/{id}` | `204`, including an existing key |
-| `DELETE /v1/me/favorites/{type}/{id}` | `204`, including an absent key |
+| `DELETE /v1/me/favorites/{type}/{id}` | `204`, including a missing key |
 
-Only lowercase `film` and `person`, with positive signed Long IDs (`1..9223372036854775807`), are accepted. IDs contain decimal digits; leading zeroes normalize. Unknown formal keys such as `film/999` remain valid. JSON still uses explicit numeric `id`, e.g. `[{"type":"film","id":2}]`; consumers must preserve 64-bit precision. No catalog lookup or provider URL is involved.
+Only lowercase `film` and `person` and positive signed Long IDs (`1..9223372036854775807`) are accepted. Path IDs contain decimal digits; leading zeroes normalize. Unknown formal keys such as `film/999` remain valid. JSON has explicit `type` and numeric `id`, e.g. `[{"type":"film","id":2}]`; clients must preserve 64-bit precision.
 
-Invalid inputs return the same `400 {"error":"..."}` validation messages. Missing path segments remain `404`. Database failures return `503 {"error":"Database is temporarily unavailable."}`; unexpected failures return generic `500`. Cancellation is preserved. Failed/ambiguous network writes are not a new synchronization policy or an offline queue.
+Invalid inputs return the existing `400 {"error":"..."}` validation messages. Missing route segments return `404`. Database failures return `503 {"error":"Database is temporarily unavailable."}`; unexpected failures return generic `500`. No client refresh/offline-write policy or outcome guarantee after a lost response is introduced by storage selection.
 
-## Transfer and controlled LAN switch
-
-The retained PostgreSQL baseline uses the original Compose project `holocronofbalancebackend`, its original named `postgres_data` volume and ignored `.env.postgres`. The existing `.env` is not overwritten. Before changing the backend branch, preserve its image/configuration:
+Manual smoke for a deliberately selected test key (do not remove an existing user favorite):
 
 ```powershell
-if (-not (Test-Path .env.postgres)) { Copy-Item .env .env.postgres }
-docker image tag holocronofbalancebackend-api:latest holocron-postgres-api:rollback-fa542a8
+$baseUrl = 'http://<Windows-IPv4>:8080'
+curl.exe --noproxy '*' --fail-with-body "$baseUrl/health"
+curl.exe --noproxy '*' --fail-with-body "$baseUrl/v1/me/favorites"
+curl.exe --noproxy '*' --fail-with-body -i -X PUT "$baseUrl/v1/me/favorites/film/999"
+curl.exe --noproxy '*' --fail-with-body -i -X PUT "$baseUrl/v1/me/favorites/film/999"
+curl.exe --noproxy '*' --fail-with-body "$baseUrl/v1/me/favorites"
+curl.exe --noproxy '*' --fail-with-body -i -X DELETE "$baseUrl/v1/me/favorites/film/999"
+curl.exe --noproxy '*' --fail-with-body -i -X DELETE "$baseUrl/v1/me/favorites/film/999"
 ```
 
-Keep PostgreSQL on the original LAN endpoint while the new target passes its build, tests and smoke. The migration target is the dedicated `holocron-mongodb` project, not the disposable smoke project.
+## Home LAN and Docker Desktop
 
-Preliminary transfer, requiring a clean target:
+Set `API_BIND_ADDRESS` in ignored `.env` to the Windows adapter's current home-LAN IPv4. Both clients use `http://<Windows-IPv4>:8080`. Android's `127.0.0.1` refers to the phone, not the Windows host. The current physical-client smoke passed without a firewall or network-category change.
 
-```powershell
-./scripts/transfer-favorites.ps1 -SourceBaseUrl 'http://<Windows-IPv4>:8080' -TargetBaseUrl 'http://127.0.0.1:18081' -RequireEmptyTarget
+Docker Desktop shows a single `holocron-mongodb` application with `api` and `mongo`. For data inspection use the API GET route, or the MongoDB container's Shell/Exec tab; PostgreSQL/psql is no longer part of the running stack. Inspect database metadata without printing credentials:
+
+```javascript
+// In mongosh inside the MongoDB container:
+db.getSiblingDB('admin').auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD)
+db.getSiblingDB('holocron').favorites.countDocuments({})
 ```
 
-The script only uses GET/PUT/DELETE through the existing API. It validates 64-bit identities, compares sets rather than order and refuses a changing source or unequal result. It prints counts, not user favorites or secrets. A preliminary copy is not the final source of truth.
-
-**Agree a short write-free window on both clients before switching.** Do not add/remove favorites until the switch result is reported:
-
-```powershell
-./scripts/switch-to-mongodb.ps1 -ConfirmWritePause
-```
-
-This script reads the original endpoint from `.env.postgres`, performs a final transfer with `-Reconcile` (including deletion of target-only records), saves the final source JSON in ignored `.env.migration-snapshot.json`, and rechecks source/target against that snapshot. Only then does it stop PostgreSQL **without deleting its volume**, update the MongoDB publication in `.env.mongodb` to the original LAN address/port and recreate the MongoDB API publication. Health and favorite-set equality are checked over the original URL. Failure before switching leaves PostgreSQL on LAN; failure after stopping it triggers a PostgreSQL restart with health/data comparison. A nonzero result means the operator must inspect the printed outcome before resuming writes.
-
-Android/Desktop Server URL does not change. A successful host request does not replace a physical-client test. Per this task's follow-up, full Android add -> Desktop Refresh -> Desktop delete -> Android Refresh testing is deferred: use a test film absent from the user's list, leave Server URL unchanged, remove only that test key and confirm all original favorites remain.
-
-## Rollback
-
-Preserved image: `holocron-postgres-api:rollback-fa542a8`. Preserved source: Git commit `fa542a8`. Preserved configuration: ignored `.env.postgres`. Preserved data: the original PostgreSQL named volume. The rollback manifest has no `build` instruction, so it cannot accidentally build MongoDB as PostgreSQL.
-
-**MongoDB writes made after cutover are not present in the old PostgreSQL snapshot.** Before a later rollback, agree another write-free window and transfer/reconcile the latest MongoDB set through HTTP into PostgreSQL running temporarily on a separate loopback port. Verify equality before publishing PostgreSQL on LAN. Do not blindly roll back if that reverse transfer has not been performed and newer changes matter.
-
-For a rollback where the retained PostgreSQL data has already been verified current:
-
-```powershell
-docker compose --env-file .env.mongodb -p holocron-mongodb stop api
-docker compose --env-file .env.postgres -p holocronofbalancebackend -f compose.postgres.yaml up --detach --no-build
-# Check /health and GET favorites at the original LAN URL before resuming writes.
-```
-
-The MongoDB volume remains intact as well. If the local rollback image was removed, rebuild the **old source**, not this branch:
-
-```powershell
-git worktree add --detach .gradle/postgres-baseline fa542a8
-docker build -t holocron-postgres-api:rollback-fa542a8 .gradle/postgres-baseline
-```
+If another trusted home network blocks TCP 8080, a Private-profile inbound rule scoped to LocalSubnet can be explicitly authorized by an administrator. A Private rule does not apply to a Public network category. No firewall rule was added by this task; do not expose the unauthenticated demo through router port forwarding.
 
 ## Verification
 
 ```powershell
-./gradlew.bat clean build --console=plain
+./gradlew.bat build --console=plain
 ./scripts/smoke.ps1
+# Optional Windows operator-script checks (Python is not an application dependency):
+python scripts/test-transfer.py
 ```
 
-HTTP/config tests preserve the old contract. The MongoDB integration test uses a real MongoDB container, verifies unique index/seed, BSON Int64, values above Int.MAX_VALUE and Long.MAX_VALUE, 80 parallel PUTs, repeated DELETE, reopen persistence and unavailable/recovered database behavior with the same API client. It pauses/unpauses the test server to keep Docker's random host endpoint stable. The separate authenticated Compose smoke uses actual stop/start and full container recreation with the same named volume, verifies persisted `film/999`, duplicate PUT/DELETE and 503/recovery. Smoke data never enters the migration target; test volumes are retained, not pruned.
+Six config/HTTP tests and one real MongoDB Testcontainers test cover validation/status/JSON, unique index/seed, BSON Int64, large IDs, 80 parallel PUTs, repeated DELETE, client reopening and database outage/recovery. The test pauses/unpauses MongoDB while retaining the same client/endpoint. The authenticated Compose smoke separately performs real database stop/start and full container recreation against the same named volume. It verifies persisted `film/999`, duplicate mutations and HTTP 503/recovery; its data and retained volume are isolated from the main application.
 
-Execution record on 2026-12-31:
+The optional HTTP transfer utility remains provider-independent. Its fixture test covers exact Long limits, target-only deletions, changes since an initial copy and an empty source. It is not a second database implementation.
 
-- `./gradlew.bat clean build --console=plain` passed: six configuration/HTTP tests and one real MongoDB integration test; zero failures and zero skipped. Runtime ZIP/JAR inspection confirmed no PostgreSQL JDBC, HikariCP, Flyway or SQL migration files.
-- Staging image/Compose startup passed with authenticated MongoDB, a dedicated named volume, and API publication on loopback port 18081. PostgreSQL remained on its original LAN endpoint throughout checks.
-- MongoDB HTTP smoke passed under PowerShell 7 and Windows PowerShell 5.1, including persisted `film/999` after full container recreation, duplicate mutations, actual database stop/start and 503/recovery.
-- `python scripts/test-transfer.py` passed using synthetic loopback HTTP fixtures: nonempty-target guard, exact Long.MAX_VALUE and values above Int.MAX_VALUE, removal of target-only keys, deletion since a preliminary copy, and an empty final set. This optional operator-script check needs Python 3 and Windows PowerShell; Python is not an application/runtime dependency.
-- Preliminary production transfer used only GET from PostgreSQL and PUT to the clean dedicated MongoDB target: **4 records copied and both sets equal**. MongoDB inspection confirmed four documents, a unique identity index and BSON `long` IDs. Smoke data is in separate retained volumes.
-- Final write-free-window confirmation is still pending. **PostgreSQL still serves LAN; MongoDB remains on staging.** No final cutover or physical-client validation is claimed. Full multi-client testing is deferred per the follow-up instruction.
+## Historical data and recovery
 
-Secrets, local snapshots and LAN addresses stay in ignored runtime files. No production volume was removed. Source is prepared for review/push only on `experiment/mongodb-storage`; `main` remains the PostgreSQL baseline.
+The obsolete PostgreSQL Compose manifest and one-time switch script have been removed. Old PostgreSQL code remains in Git at `fa542a8`, and its named data volume is retained offline. Recovery to PostgreSQL would be a separate operation requiring the historical source/image to be rebuilt and, if newer MongoDB writes exist, an explicitly verified reverse HTTP transfer. The old snapshot is not automatically synchronized. No application volume was deleted during promotion.
 
 ## Documentation and disclaimer
 
-[Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Agent instructions](AGENTS.md) · [Historical skill preparation](docs/codex-skills.md).
+[Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Client smoke](docs/mongodb-client-smoke.md) · [Agent instructions](AGENTS.md).
 
 Unofficial, non-commercial fan and educational project; not affiliated with or endorsed by Lucasfilm or Disney.
